@@ -740,6 +740,13 @@ export const updateUserProfile = async (req, res) => {
     }
 
     const updateData = {};
+    // 1) Helper to normalize gender
+const normalizeGender = (g) => {
+  if (g == null) return null;
+  const v = String(g).trim().toLowerCase();
+  const allowed = ["male", "female", "other"];
+  return allowed.includes(v) ? v : null;
+};
     let {
       firstName,
       lastName,
@@ -753,7 +760,14 @@ export const updateUserProfile = async (req, res) => {
       skills,
       years_of_experience,
       location,
+      gender,
     } = req.body;
+    // DEBUG: see exactly what backend is receiving
+console.log("⬅️ Incoming form-data fields:", {
+  firstName, lastName, email, dob, preferredLanguage, qualification, status,
+  currentOccupation, years_of_experience, location, gender,
+  knownLanguages: typeof knownLanguages, // could be stringified JSON
+});
 
     const user = await User.findOne({ where: { id: userId } });
 
@@ -804,6 +818,13 @@ export const updateUserProfile = async (req, res) => {
         });
       }
     }
+// 3) GENDER: normalize + validate + set
+const normalizedGender = normalizeGender(gender);
+console.log("Existing gender in DB:", user.gender, "| Incoming:", gender, "| Normalized:", normalizedGender);
+if (normalizedGender !== null) {
+  // Optional lock: if (user.gender && user.gender !== normalizedGender) return res.status(400)...
+  updateData.gender = normalizedGender;
+}
     console.log("Existing gender:", user.gender);
     if (qualification)
       updateData.educational_qualifications = Array.isArray(qualification)
