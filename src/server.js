@@ -49,59 +49,52 @@ import newsfeedRoutes from "./routes/newsfeed.routes.js";
 import departmentRoutes from "./routes/department.routes.js";
 import cpsAdminRouter from "./routes/admin.cps.routes.js";
 import researchCpsRouter from "./routes/research.cps.routes.js";
-import strategyCpsRouter from "./routes/strategy.cps.routes.js";
+import strategyCpsRouter from "./routes/strategy/featureRoadmap.routes.js";
 import opsCpsRouter from "./routes/ops.cps.routes.js";
 import cpsRouter from "./routes/cps.routes.js";
 import testsProgressRoutes from "./routes/tests.progress.routes.js";
-import nucleusDocsRoutes from "./routes/nucleusDocs.routes.js";  // ✅ import
+import nucleusDocsRoutes from "./routes/nucleusDocs.routes.js";
 import projectTaskRoutes from "./routes/projectTask.routes.js";
 import projectBoardRoutes from "./routes/projectBoard.routes.js";
 import researchRoutes from "./routes/research.routes.js";
 import cpsLogsRoutes from "./routes/cpsLogs.routes.js";
 import featureRoadmapRoutes from "./routes/strategy/featureRoadmap.routes.js";
 
-// DB sync (your existing)
-import { defineModelRelationships, runDbSync, syncDatabase } from "./config/syncDb.js";
+// DB sync helpers
+import { runDbSync } from "./config/syncDb.js";
 import { initCpsModels } from "./Models/Cps/index.js";
 
-// ----------------------------------------
+// NEW: pull sequelize instances (main + admin)
+import * as mainDb from "./config/database.js";
+import * as adminDb from "./config/sequelize.js";
+
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-
-// If you're behind ALB / Nginx, trust proxy for correct protocol/ips
 app.set("trust proxy", true);
 
 /* -------------------- CORS -------------------- */
-// Exact origins with scheme; NO trailing slashes.
-/* -------------------- CORS -------------------- */
 const ORIGINS = [
-  // ✅ Local development (React CRA, Vite, etc.)
   "http://localhost:3000",
   "http://127.0.0.1:3000",
   "http://localhost:5000",
-  "http://localhost:5173",   // ✅ added
-  "http://127.0.0.1:5173",   // ✅ added
-  "http://localhost:4173",   // ✅ added (Vite preview)
-  "http://127.0.0.1:4173",   // ✅ added
-
-  // ✅ Production domains
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
   "https://totle.co",
   "https://www.totle.co",
   "https://nucleus.totle.co",
   "https://api.totle.co"
 ];
 
-
 const corsOptions = {
   origin(origin, cb) {
     if (!origin) return cb(null, true);
     const normalized = origin.replace(/\/$/, "");
-
-    // ✅ Allow production + all localhost ports (CRA, Vite, etc.)
     if (
       ORIGINS.includes(normalized) ||
       /^http:\/\/localhost(:\d+)?$/.test(normalized) ||
@@ -109,7 +102,6 @@ const corsOptions = {
     ) {
       return cb(null, true);
     }
-
     console.warn(`[CORS BLOCKED] ${origin}`);
     cb(new Error(`Not allowed by CORS: ${origin}`));
   },
@@ -121,9 +113,8 @@ const corsOptions = {
 };
 
 app.use((req, _res, next) => {
-  // small visibility into who is blocked by CORS
-const normalized = req.headers.origin?.replace(/\/$/, "");
-if (normalized && !ORIGINS.includes(normalized)) {
+  const normalized = req.headers.origin?.replace(/\/$/, "");
+  if (normalized && !ORIGINS.includes(normalized)) {
     console.warn(`[CORS] Blocked origin: ${req.headers.origin} ${req.method} ${req.originalUrl}`);
   }
   next();
@@ -138,27 +129,22 @@ app.use((req, res, next) => {
   next();
 });
 
-
 app.use(cors(corsOptions));
-app.options("*", cors(corsOptions)); // Preflight for all routes
+app.options("*", cors(corsOptions));
 
 /* -------------------- Security & middlewares -------------------- */
 app.use(
   helmet({
-    // API serves cross-origin; disable CORP so assets/JSON aren't blocked
     crossOriginResourcePolicy: false,
-    // Avoid COEP/COOP breakage unless you explicitly need them
     crossOriginEmbedderPolicy: false,
   })
 );
 
 app.use(
   helmet.contentSecurityPolicy({
-    useDefaults: false, // ✅ stop Helmet from merging defaults
+    useDefaults: false,
     directives: {
       defaultSrc: ["'self'"],
-
-      /* ---------- Scripts ---------- */
       scriptSrc: [
         "'self'",
         "'unsafe-inline'",
@@ -183,79 +169,61 @@ app.use(
         "https://aframe.io",
         "https://unpkg.com",
       ],
-
-      /* ---------- Connections (XHR / fetch / WS) ---------- */
-     connectSrc: [
-  "'self'",
-  "https://api.totle.co",
-  "wss://api.totle.co",
-  // ✅ Local development (Vite / CRA)
-  "http://localhost:3000",
-  "http://localhost:5000",
-  "http://localhost:5173",
-  "http://localhost:4173",
-  "ws://localhost:3000",
-  "ws://localhost:5000",
-  "ws://localhost:5173",
-  "ws://localhost:4173",
-  // ✅ API + WebSocket
-  "https://totle.co",
-  "https://nucleus.totle.co",
-  "https://www.totle.co",
-  "https://api.totle.co",
-  "wss://api.totle.co",
-  // ✅ External APIs
-  "https://www.google-analytics.com",
-  "https://stats.g.doubleclick.net",
-  "https://api-bdc.io",
-  "https://api.bigdatacloud.net",
-  "https://ipinfo.io",
-  "https://api.razorpay.com",
-  "https://checkout.razorpay.com",
-  "https://lumberjack.razorpay.com",
-  "https://rzp.io",
-  "https://meet.jit.si",
-  "https://aframe.io",
-  "https://connect.facebook.net",
-  "https://www.facebook.com"
-],
-
-      /* ---------- Styles / Fonts / Images / Frames ---------- */
+      connectSrc: [
+        "'self'",
+        "https://api.totle.co",
+        "wss://api.totle.co",
+        "http://localhost:3000",
+        "http://localhost:5000",
+        "http://localhost:5173",
+        "http://localhost:4173",
+        "ws://localhost:3000",
+        "ws://localhost:5000",
+        "ws://localhost:5173",
+        "ws://localhost:4173",
+        "https://totle.co",
+        "https://nucleus.totle.co",
+        "https://www.totle.co",
+        "https://api.totle.co",
+        "wss://api.totle.co",
+        "https://www.google-analytics.com",
+        "https://stats.g.doubleclick.net",
+        "https://api-bdc.io",
+        "https://api.bigdatacloud.net",
+        "https://ipinfo.io",
+        "https://api.razorpay.com",
+        "https://checkout.razorpay.com",
+        "https://lumberjack.razorpay.com",
+        "https://rzp.io",
+        "https://meet.jit.si",
+        "https://aframe.io",
+        "https://connect.facebook.net",
+        "https://www.facebook.com"
+      ],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "blob:", "https://*"],
-      frameSrc: [
-        "'self'",
-        "https://checkout.razorpay.com",
-        "https://meet.jit.si",
-      ],
+      frameSrc: ["'self'", "https://checkout.razorpay.com", "https://meet.jit.si"],
       objectSrc: ["'none'"],
     },
   })
 );
 
-
-
 app.use(compression());
 app.use(morgan("dev"));
-
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
-
-// Static files if you serve any uploads
 app.use("/uploads", express.static(path.resolve("src/uploads")));
 
 /* -------------------- Routes -------------------- */
 app.use("/auth", authRoutes);
 app.use("/users", userRoutes);
 app.use("/languages", languageRoutes);
-app.use("/api/languages", languageRoutes); // kept as in your file
-
+app.use("/api/languages", languageRoutes);
 app.use("/admin", adminRoutes);
 app.use("/api", ctaRoutes);
 app.use("/api", platformCtaRoutes);
 app.use("/api/newsfeed", newsfeedRoutes);
-
 app.use("/api/catalogue", catalogueRoutes);
 app.use("/api/marketplace", marketplaceRoutes);
 app.use("/api/tests", testRoutes);
@@ -264,55 +232,39 @@ app.use("/api/payment", paymentRoutes);
 app.use("/api/session", sessionRoutes);
 app.use("/api/teach", teachRoutes);
 app.use("/api/feedback", FeedbackRoutes);
-
 app.use("/api/objectives", objectiveRoutes);
 app.use("/api/objectives", keyResultRoutes);
 app.use("/api/objectives", epicsRoutes);
 app.use("/api/objectives", featureRoutes);
 app.use("/api/objectives", taskRoutes);
-
 app.use("/api", departmentRoutes);
-
 app.use("/api/nucleus-docs", nucleusDocsRoutes);
-
-
 app.use("/api/teach", insights);
 app.use("/api/progress", progressRoutes);
-
 app.use("/api/nucleus", nucleusRoutes);
 app.use("/api/nucleus", userMangaeRoutes);
-
 app.use("/api/attendance", attendenceRoutes);
 app.use("/api/WeekOverlay", WeekOverlayRoutes);
 app.use("/api/marketplace", getPaidTeacher);
-
 app.use("/catalogue", EndeavorRoutes);
 app.use("/api/chat", chatRoutes);
-
 app.use("/admin/cps", cpsAdminRouter);
 app.use("/research/cps", researchCpsRouter);
 app.use("/strategy/cps", strategyCpsRouter);
 app.use("/ops/cps", opsCpsRouter);
 app.use("/api/cps", cpsRouter);
 app.use("/api/strategy/roadmap", featureRoadmapRoutes);
-
 app.use("/api/tests/progress", testsProgressRoutes);
 app.use("/api/projects", projectBoardRoutes);
-
 app.use("/api/projects", projectTaskRoutes);
 app.use("/api/research", researchRoutes);
 app.use("/api/cps/logs", cpsLogsRoutes);
-
 
 /* -------------------- Health / Diagnostics -------------------- */
 app.get("/", (_req, res) => {
   res.send("✅ TOTLE Backend API is running!");
 });
-
-// Basic healthz for ALB/Nginx target group checks
 app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
-
-// Optional DB check; guarded if clients are undefined (kept pattern)
 app.get("/db", async (_req, res) => {
   try {
     if (typeof userDb?.$connect === "function") await userDb.$connect();
@@ -323,8 +275,7 @@ app.get("/db", async (_req, res) => {
   }
 });
 
-
-// Serve React frontend only if build exists (for production)
+// Serve static React build if present
 const buildPath = path.join(__dirname, "build");
 if (fs.existsSync(path.join(buildPath, "index.html"))) {
   app.use(express.static(buildPath));
@@ -338,118 +289,116 @@ if (fs.existsSync(path.join(buildPath, "index.html"))) {
   console.warn("⚠️  No React build found — skipping static frontend serving");
 }
 
-
-// 404 for unknown API routes
-app.use((req, res) => {
-  res.status(404).json({ message: "Route not found", path: req.originalUrl });
-});
-
-
 /* -------------------- Server & Socket.IO -------------------- */
 const startServer = async () => {
   try {
-    // Ensure DB schema is in place
-    await runDbSync(false);
-// 🔹 Initialize CPS model associations after DB sync
-initCpsModels();
-console.log("✅ CPS model associations initialized");
+    // Resolve sequelize instances safely (named or default export)
+    const sequelize = mainDb.sequelize || mainDb.default || mainDb;
+    const sequelize1 = adminDb.sequelize1 || adminDb.sequelize || adminDb.default;
+
+    // One-time sync flag
+    const SYNC_FLAG = String(process.env.DB_SYNC || "").toLowerCase();
+    const shouldSync = ["1","true","yes","y","on","alter","force","sync"].includes(SYNC_FLAG);
+
+    // Ensure schemas exist (idempotent)
+    try { await sequelize.createSchema("user", { ifNotExists: true }); } catch {}
+    if (sequelize1?.createSchema) {
+      try { await sequelize1.createSchema("admin", { ifNotExists: true }); } catch {}
+    }
+
+    // Do the single, canonical sync path
+    await runDbSync(shouldSync);
+
+    if (shouldSync) {
+      console.log("✅ Tables synced via Sequelize (one-time). Remove DB_SYNC afterwards.");
+    }
+
+    // Initialize CPS model associations after DB sync
+    initCpsModels();
+    console.log("✅ CPS model associations initialized");
 
     const PORT = process.env.PORT || 5000;
-    // 🔹 Initialize Redis (shared across app)
-const redis = getRedis();
-app.set("redis", redis);
+
+    // Redis
+    const redis = getRedis();
+    app.set("redis", redis);
 
     const server = http.createServer(app);
 
-    // Socket.IO with strict CORS (must mirror HTTP CORS)
     const io = new Server(server, {
       path: "/socket.io",
-      transports: ["websocket", "polling"], // client sends EIO=4 polling fallback
+      transports: ["websocket", "polling"],
       cors: {
         origin: (origin, cb) => {
-          if (!origin) return cb(null, true); // server-to-server/no-origin
-const normalized = origin.replace(/\/$/, "");
-if (ORIGINS.includes(normalized)) return cb(null, true);
+          if (!origin) return cb(null, true);
+          const normalized = origin.replace(/\/$/, "");
+          if (ORIGINS.includes(normalized)) return cb(null, true);
           return cb(new Error(`Socket.IO CORS blocked: ${origin}`));
         },
         methods: ["GET", "POST"],
         allowedHeaders: ["Authorization", "Content-Type"],
         credentials: true,
       },
-      // Helpful behind proxies/ALB
-      allowEIO3: false, // you are on EIO=4; keep false to avoid legacy quirks
+      allowEIO3: false,
     });
 
-global.io = io;
+    global.io = io;
 
-// Register chat handlers once (for all connections)
-registerChatHandlers(io);
-// 🔹 Register CPS Generator event namespace (/cps-generator)
-registerCpsGeneratorNamespace(io);
-/* -------------------------------------------------------------
-   CPS OBSERVATORY LOG EMITTER  — used by all CPS pipelines
-------------------------------------------------------------- */
-global.emitCpsLog = (log) => {
-  if (!global.io) return;
-  try {
-    global.io.emit("cps:observatory:update", log);
-    console.log("📡 [CPS OBS] →", log.type, log.status, log.batch_id || log.id);
-  } catch (err) {
-    console.error("❌ [CPS OBS] Emit failed:", err.message);
-  }
-};
+    registerChatHandlers(io);
+    registerCpsGeneratorNamespace(io);
 
-// optional: scale horizontally via Redis pub/sub
-if (redis) {
-  const sub = redis.duplicate();
-  await sub.connect();
-  await sub.subscribe("cps:observatory:update", (msg) => {
-    try {
-      const data = JSON.parse(msg);
-      global.io.emit("cps:observatory:update", data);
-    } catch (e) {
-      console.error("[Redis→Socket] bad payload:", e.message);
+    global.emitCpsLog = (log) => {
+      if (!global.io) return;
+      try {
+        global.io.emit("cps:observatory:update", log);
+        console.log("📡 [CPS OBS] →", log.type, log.status, log.batch_id || log.id);
+      } catch (err) {
+        console.error("❌ [CPS OBS] Emit failed:", err.message);
+      }
+    };
+
+    if (redis) {
+      const sub = redis.duplicate();
+      await sub.connect();
+      await sub.subscribe("cps:observatory:update", (msg) => {
+        try {
+          const data = JSON.parse(msg);
+          global.io.emit("cps:observatory:update", data);
+        } catch (e) {
+          console.error("[Redis→Socket] bad payload:", e.message);
+        }
+      });
+      console.log("🔄 Redis subscriber active for cps:observatory:update");
     }
-  });
-  console.log("🔄 Redis subscriber active for cps:observatory:update");
-}
 
+    app.set("io", io);
 
-// Make IO globally available to controllers/services
-app.set("io", io);
+    io.on("connection", (socket) => {
+      console.log("🔌 WebSocket connected:", socket.id);
 
+      socket.on("join", ({ sessionId, userId, role }) => {
+        if (!sessionId) return;
+        socket.join(sessionId);
+        console.log(`🟢 ${role ?? "user"} ${userId ?? ""} joined session ${sessionId}`);
+      });
 
-io.on("connection", (socket) => {
-  console.log("🔌 WebSocket connected:", socket.id);
+      socket.on("signal", ({ sessionId, userId, type, data }) => {
+        if (!sessionId) return;
+        console.log(`📡 Signal ${type} from ${userId ?? "unknown"} in ${sessionId}`);
+        socket.to(sessionId).emit("signal", { sessionId, userId, type, data });
+      });
 
-  // Join signaling room
-  socket.on("join", ({ sessionId, userId, role }) => {
-    if (!sessionId) return;
-    socket.join(sessionId);
-    console.log(`🟢 ${role ?? "user"} ${userId ?? ""} joined session ${sessionId}`);
-  });
+      socket.on("hangup", ({ sessionId, userId }) => {
+        if (!sessionId) return;
+        console.log(`🔴 Hangup by ${userId ?? "unknown"} in ${sessionId}`);
+        socket.to(sessionId).emit("hangup");
+      });
 
-  // Forward signal (offer, answer, candidate)
-  socket.on("signal", ({ sessionId, userId, type, data }) => {
-    if (!sessionId) return;
-    console.log(`📡 Signal ${type} from ${userId ?? "unknown"} in ${sessionId}`);
-    socket.to(sessionId).emit("signal", { sessionId, userId, type, data });
-  });
+      socket.on("disconnect", (reason) => {
+        console.log(`❌ WebSocket disconnected: ${socket.id} (${reason})`);
+      });
+    });
 
-  // Handle hangup
-  socket.on("hangup", ({ sessionId, userId }) => {
-    if (!sessionId) return;
-    console.log(`🔴 Hangup by ${userId ?? "unknown"} in ${sessionId}`);
-    socket.to(sessionId).emit("hangup");
-  });
-
-  socket.on("disconnect", (reason) => {
-    console.log(`❌ WebSocket disconnected: ${socket.id} (${reason})`);
-  });
-});
-
-
-    // Process-level safety nets
     process.on("unhandledRejection", (err) => {
       console.error("UnhandledRejection:", err);
     });

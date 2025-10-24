@@ -1,6 +1,6 @@
 import { DataTypes } from "sequelize";
 import { sequelize1 } from "../config/sequelize.js";
-import { Admin } from "./AdminModel.js";
+import {Admin} from './UserModels/AdminModel.js';
 
 const AdminLog = sequelize1.define(
   "AdminLog",
